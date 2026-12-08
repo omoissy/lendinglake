@@ -5,9 +5,10 @@ import json
 import numpy as np
 import pandas as pd
 
-from lendinglake.credit_model import fit_logistic_pd
+from lendinglake.credit_model import fit_logistic_pd, holdout_split
 from lendinglake.monitoring import population_stability_index, validation_report
-from lendinglake.reconcile import reconcile_bronze_to_gold
+from lendinglake.reconcile import reconcile_source_to_target
+from lendinglake.transforms import bronze_to_silver, silver_to_gold
 
 
 def run_demo() -> dict:
@@ -29,14 +30,40 @@ def run_demo() -> dict:
             "dpd_90_plus": dpd90,
         }
     )
-    gold = bronze.copy()
-    recon = reconcile_bronze_to_gold(bronze, gold)
-    model_res = fit_logistic_pd(gold, ["dti", "fico", "ltv"])
-    shifted_dti = rng.normal(0.42, 0.11, n).clip(0.05, 0.85)
-    psi = population_stability_index(dti, shifted_dti)
-    val = validation_report(psi, model_res["brier_score"], recon.passed)
+    # Simulate raw-feed defects in bronze: three re-sent records and two rows with invalid values.
+    defects = bronze.iloc[[5, 17, 42]].copy()
+    bad_values = bronze.iloc[[60, 61]].copy()
+    bad_values["loan_id"] = ["LN-9000", "LN-9001"]
+    bad_values.loc[:, "fico"] = [950.0, np.nan]
+    bronze = pd.concat([bronze, defects, bad_values], ignore_index=True)
 
-    out = {"reconciliation": (recon.model_dump() if hasattr(recon, 'model_dump') else recon.dict()), "credit_model": model_res, "validation": val}
+    silver, quarantine = bronze_to_silver(bronze)
+    gold = silver_to_gold(silver)
+    bronze_to_silver_summary = {
+        "bronze_rows": len(bronze),
+        "silver_rows": len(silver),
+        "quarantined_rows": len(quarantine),
+        "all_rows_accounted_for": len(bronze) == len(silver) + len(quarantine),
+        "quarantine_reasons": quarantine["quarantine_reason"].value_counts().sort_index().to_dict(),
+    }
+    recon = reconcile_source_to_target(silver, gold)
+
+    train, test = holdout_split(gold, test_size=0.3, seed=42)
+    model_res = fit_logistic_pd(train, ["dti", "fico", "ltv"], test_df=test)
+    shifted_dti = rng.normal(0.42, 0.11, n).clip(0.05, 0.85)
+    psi = population_stability_index(train["dti"].to_numpy(), shifted_dti)
+    val = validation_report(
+        psi,
+        model_res["brier_score_holdout"],
+        recon.passed and bronze_to_silver_summary["all_rows_accounted_for"],
+    )
+
+    out = {
+        "bronze_to_silver": bronze_to_silver_summary,
+        "silver_to_gold_reconciliation": recon.model_dump(),
+        "credit_model": model_res,
+        "validation": val,
+    }
     print(json.dumps(out, indent=2))
     return out
 

@@ -16,10 +16,16 @@ def population_stability_index(expected: np.ndarray, actual: np.ndarray, bins: i
 
 
 def validation_report(psi_score: float, brier_score: float, recon_passed: bool) -> dict:
-    """Auto-generated model validation summary aligned to April 2026 interagency model risk guidance."""
+    """Model validation evidence summary: drift status, out-of-sample Brier score, reconciliation result.
+
+    The reference is to the revised interagency guidance on model risk management issued by the Federal
+    Reserve, OCC and FDIC on April 17, 2026 (SR 26-2 / OCC Bulletin 2026-13), which replaced SR 11-7.
+    This summary covers a small part of the validation evidence that guidance describes; it is not a
+    complete validation. Pass a Brier score measured on held-out data.
+    """
     drift_status = "green" if psi_score < 0.10 else ("amber" if psi_score < 0.25 else "red")
     return {
-        "guidance_reference": "Interagency Model Risk Management (April 2026)",
+        "guidance_reference": "Revised Guidance on Model Risk Management, SR 26-2 / OCC Bulletin 2026-13 (April 17, 2026)",
         "reconciliation_passed": recon_passed,
         "psi_score": psi_score,
         "drift_status": drift_status,
